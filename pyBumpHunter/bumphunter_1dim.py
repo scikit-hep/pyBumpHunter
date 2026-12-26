@@ -436,6 +436,7 @@ class BumpHunter1D:
         # Save the other results in inner variables and return
         if ih == 0:
             self.res_ar = res
+            self._no_common_window = False
         self.min_Pval_ar[ih] = min_Pval
         self.min_loc_ar[ih] = int(min_loc)
         self.min_width_ar[ih] = int(min_width)
@@ -541,6 +542,9 @@ class BumpHunter1D:
         # Keep the neutral result and still compute local p-values for plotting.
         can_combine = all(any(p.size for p in channel) for channel in pos)
         if not can_combine:
+            if self.use_sideband:
+                # A sideband can consume the whole positive range.
+                min_loc_all = np.minimum(Hinf, Vsup)
             min_width_all = np.maximum(Hsup - Hinf, 0)
             min_scale_all = None
 
@@ -691,6 +695,7 @@ class BumpHunter1D:
         # Save the results in inner variables and return
         if ih == 0:
             self.res_ar = res_all
+            self._no_common_window = not can_combine
             self.signal_eval = signal_eval_all
         self.min_Pval_ar[ih] = min_Pval_all
         self.min_loc_ar[ih] = np.array(min_loc_all, dtype=int)
@@ -710,6 +715,7 @@ class BumpHunter1D:
         self.global_Pval = 0
         self.significance = 0
         self.res_ar = []
+        self._no_common_window = False
         self.min_Pval_ar = []
         self.min_loc_ar = []
         self.min_width_ar = []
@@ -761,6 +767,8 @@ class BumpHunter1D:
         state["global_Pval"] = self.global_Pval
         state["significance"] = self.significance
         state["res_ar"] = self.res_ar
+        if self._no_common_window:
+            state["_no_common_window"] = True
         state["min_Pval_ar"] = self.min_Pval_ar
         state["min_loc_ar"] = self.min_loc_ar
         state["min_width_ar"] = self.min_width_ar
@@ -890,6 +898,7 @@ class BumpHunter1D:
             self.significance = state["significance"]
         if "res_ar" in state:
             self.res_ar = state["res_ar"]
+        self._no_common_window = state.get("_no_common_window", False)
         if "min_Pval_ar" in state:
             self.min_Pval_ar = state["min_Pval_ar"]
         if "min_loc_ar" in state:
@@ -1594,14 +1603,17 @@ class BumpHunter1D:
                 scan_stepp = self.scan_step
 
             # Loop over positions
-            for j in range(len(res_data[i])):
-                loc = H[j * scan_stepp + Hinf]
-                w = H[j * scan_stepp + Hinf + w_ar[i]] - loc
-                inter.append([res_data[i][j], loc, w])
+            for j, pvalue in enumerate(res_data[i]):
+                # A neutral placeholder for an oversized width has no bin edges.
+                if pvalue < 1.0:
+                    loc = H[j * scan_stepp + Hinf]
+                    w = H[j * scan_stepp + Hinf + w_ar[i]] - loc
+                    inter.append([pvalue, loc, w])
 
         F = plt.figure(figsize=(12, 8))
         plt.title(label, size="xx-large")
-        [plt.plot([i[1], i[1] + i[2]], [i[0], i[0]], "r") for i in inter if i[0] < 1.0]
+        for pvalue, loc, w in inter:
+            plt.plot([loc, loc + w], [pvalue, pvalue], "r")
         plt.xlabel("intervals", size="xx-large")
         plt.ylabel("local p-value", size="xx-large")
         plt.yscale("log")
@@ -1674,7 +1686,7 @@ class BumpHunter1D:
 
                 H = [H[0], H[1]]
             else:
-                H = np.histogram(data[chan], bins=self.bins[chan], range=self.rang)
+                H = [data[chan], self.bins[chan]]
         else:
             if not is_hist:
                 H = np.histogram(data, bins=self.bins, range=self.rang)
@@ -1682,7 +1694,7 @@ class BumpHunter1D:
                 H = [data, self.bins]
 
         # Get bump min and max
-        if multi_chan:
+        if multi_chan and not self._no_common_window:
             Bmin = np.array([H[1][self.min_loc_ar[0][ch]] for ch in range(len(data))])
             Bmax = np.array(
                 [
@@ -1692,7 +1704,7 @@ class BumpHunter1D:
             )
             Bmin = Bmin.max()
             Bmax = Bmax.min()
-        else:
+        elif not multi_chan:
             Bmin = H[1][self.min_loc_ar[0]]
             Bmax = H[1][self.min_loc_ar[0] + self.min_width_ar[0]]
 
@@ -1725,7 +1737,7 @@ class BumpHunter1D:
         if use_sideband is None:
             use_sideband = self.use_sideband
 
-        if use_sideband:
+        if use_sideband and not self._no_common_window:
             # Check if we are in multi-channel
             if multi_chan:
                 Hbkg = Hbkg * self.norm_scale[chan]
@@ -1748,7 +1760,8 @@ class BumpHunter1D:
         gs = grd.GridSpec(2, 1, height_ratios=[4, 1])
 
         pl1 = plt.subplot(gs[0])
-        plt.title(f"Distributions with bump  {label}", size="xx-large")
+        title = "Distributions" if self._no_common_window else "Distributions with bump"
+        plt.title(f"{title}  {label}", size="xx-large")
 
         plt.hist(
             H[1][:-1],
@@ -1770,9 +1783,15 @@ class BumpHunter1D:
             label="data",
         )
 
-        plt.vlines(
-            [Bmin, Bmax], 0, H[0].max(), colors="r", linestyles="dashed", label="BUMP"
-        )
+        if not self._no_common_window:
+            plt.vlines(
+                [Bmin, Bmax],
+                0,
+                H[0].max(),
+                colors="r",
+                linestyles="dashed",
+                label="BUMP",
+            )
         plt.legend(fontsize="xx-large")
         plt.yscale("log")
         if self.rang is not None:
@@ -1783,8 +1802,9 @@ class BumpHunter1D:
 
         plt.subplot(gs[1], sharex=pl1)
         plt.hist(H[1][:-1], bins=H[1], range=self.rang, weights=sig)
-        plt.plot(np.full(2, Bmin), np.array([sig.min(), sig.max()]), "r--", linewidth=2)
-        plt.plot(np.full(2, Bmax), np.array([sig.min(), sig.max()]), "r--", linewidth=2)
+        if not self._no_common_window:
+            for edge in (Bmin, Bmax):
+                plt.plot(np.full(2, edge), [sig.min(), sig.max()], "r--", linewidth=2)
         plt.yticks(
             np.arange(np.round(sig.min()), np.round(sig.max()) + 1, step=1),
             fontsize="xx-large",
@@ -1959,6 +1979,9 @@ class BumpHunter1D:
         """
 
         # Check if we are in multi_chan
+        if self._no_common_window:
+            return "No common scan window.\n"
+
         if self.res_ar.size > 0 and self.res_ar.ndim == 2:
             multi_chan = True
         else:

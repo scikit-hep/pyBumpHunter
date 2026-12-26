@@ -117,6 +117,64 @@ def test_oversized_width_does_not_discard_valid_windows():
         np.testing.assert_array_equal(pvalues, [1.0])
 
 
+@pytest.mark.parametrize("sideband_width", [2, 3])
+def test_sidebands_leave_no_common_window(sideband_width):
+    hunter = BH.BumpHunter1D(
+        bins=np.arange(5),
+        width_min=1,
+        width_max=2,
+        use_sideband=True,
+        sideband_width=sideband_width,
+    )
+    data = [np.array([1, 3, 10, 7]), np.array([2, 2, 15, 6])]
+    bkg = [np.array([0, 0, 2, 2]), np.full(4, 2)]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    info = hunter.bump_info(data, is_hist=True)
+    assert "No common scan window" in info
+    assert "Combined bump edges" not in info
+    np.testing.assert_array_equal(hunter.min_Pval_ar[0], [1, 1])
+    np.testing.assert_array_equal(hunter.min_width_ar[0], [0, 0])
+    assert np.all((0 <= hunter.min_loc_ar[0]) & (hunter.min_loc_ar[0] <= 4))
+    assert hunter.t_ar[0] == 0
+    assert hunter.norm_scale is None
+
+    restored = BH.BumpHunter1D()
+    restored.load_state(hunter.save_state())
+    assert restored.bump_info(data, is_hist=True) == info
+
+
+def test_plot_bump_without_window_then_valid_scan(tmp_path):
+    hunter = BH.BumpHunter1D(
+        bins=np.arange(5), width_min=1, width_max=2, use_sideband=True, sideband_width=2
+    )
+    data = [np.array([1, 3, 10, 7]), np.array([2, 2, 15, 6])]
+    bkg = [np.array([0, 0, 2, 2]), np.full(4, 2)]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+    empty = tmp_path / "no_window.svg"
+    hunter.plot_bump(data, bkg, is_hist=True, filename=empty)
+    assert "BUMP" not in empty.read_text(encoding="utf-8")
+
+    hunter.sideband_width = 1
+    bkg = [np.full(4, 2), np.full(4, 2)]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+    assert "Combined bump edges : [2, 3]" in hunter.bump_info(data, is_hist=True)
+    valid = tmp_path / "valid.svg"
+    hunter.plot_bump(data, bkg, is_hist=True, filename=valid)
+    assert "BUMP" in valid.read_text(encoding="utf-8")
+
+
+def test_tomography_skips_missing_window_at_last_bin(tmp_path):
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=2)
+    data = [np.array([1, 3, 10, 7]), np.array([2, 2, 15, 6])]
+    bkg = [np.array([0, 0, 0, 2]), np.array([0, 2, 2, 0])]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    out = tmp_path / "last_bin.png"
+    hunter.plot_tomography(bkg, is_hist=True, chan=0, filename=out)
+    assert out.stat().st_size > 0
+
+
 @pytest.fixture(autouse=True)
 def _headless():
     matplotlib.use("Agg")
