@@ -1578,6 +1578,10 @@ class BumpHunter1D:
             non0 = [i for i in range(Hbkg.size) if Hbkg[i] > 0]
             Hinf = min(non0)
 
+        # The first scanned window starts after the reserved left sideband.
+        if self.use_sideband and self.sideband_width is not None:
+            Hinf += self.sideband_width
+
         # Select the required channel (if needed)
         if multi_chan:
             res_data = self.res_ar[chan, :]

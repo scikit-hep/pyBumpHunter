@@ -217,6 +217,25 @@ def test_plot_bump_without_window_then_valid_scan(tmp_path):
     assert "BUMP" in valid.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("multi_chan", [False, True])
+@pytest.mark.parametrize("left_edge", [0, -1])
+@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
+def test_tomography_starts_after_sideband(multi_chan, left_edge):
+    hunter = BH.BumpHunter1D(
+        bins=np.arange(7), width_min=1, width_max=1, use_sideband=True, sideband_width=1
+    )
+    data = np.array([0, 2, 2, 15, 2, 2])
+    bkg = np.array([left_edge, 2, 2, 2, 2, 2])
+    if multi_chan:
+        data, bkg = [data, data], [bkg, bkg]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=multi_chan)
+
+    hunter.plot_tomography(bkg, is_hist=True)
+    (interval,) = plt.gca().lines
+    np.testing.assert_array_equal(interval.get_xdata(), [3, 4])
+    np.testing.assert_allclose(interval.get_ydata(), np.min(hunter.min_Pval_ar[0]))
+
+
 def test_tomography_skips_missing_window_at_last_bin(tmp_path):
     hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=2)
     data = [np.array([1, 3, 10, 7]), np.array([2, 2, 15, 6])]
