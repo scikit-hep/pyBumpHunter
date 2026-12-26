@@ -47,6 +47,206 @@ EXPECTED_LOC = 16
 EXPECTED_WIDTH = 4
 
 
+@pytest.mark.parametrize("multi_chan", [False, True])
+def test_scan_bounds_use_positive_reference_bins(multi_chan):
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=2, scan_step=1)
+    data = np.array([20, 6, 4, 1])
+    bkg = np.array([-1, 2, 2, -1])
+    if multi_chan:
+        data, bkg = [data, data], [bkg, bkg]
+
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=multi_chan)
+
+    # Only the two middle bins are inside the scan range.
+    np.testing.assert_array_equal(hunter.min_loc_ar[0], [1, 1] if multi_chan else 1)
+    for pvalues in hunter.res_ar.flat:
+        assert pvalues.size == 1
+
+
+@pytest.mark.parametrize("multi_chan", [False, True])
+def test_scan_rejects_reference_without_positive_bins(multi_chan):
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=2)
+    data = np.ones(4)
+    bkg = np.array([0, -1, 0, -1])
+    if multi_chan:
+        data, bkg = [data, data], [np.ones(4), bkg]
+
+    with pytest.raises(ValueError, match="no positive bin"):
+        hunter.bump_scan(
+            data, bkg, is_hist=True, do_pseudo=False, multi_chan=multi_chan
+        )
+
+
+@pytest.mark.parametrize("narrow_channel", [0, 1])
+@pytest.mark.parametrize("use_sideband", [False, True])
+def test_no_combined_bump_when_one_channel_has_no_window(narrow_channel, use_sideband):
+    hunter = BH.BumpHunter1D(
+        bins=np.arange(5), width_min=2, width_max=2, use_sideband=use_sideband
+    )
+    data = np.array([20, 6, 4, 1])
+    # Leave a third positive bin for sideband normalization when requested.
+    bkg = [np.array([-1, 2, 2, 2 if use_sideband else -1])] * 2
+    bkg[narrow_channel] = np.array([-1, 2, -1, -1])
+
+    hunter.bump_scan([data, data], bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    # The other channel still has a local excess, but there is no overlap.
+    np.testing.assert_array_equal(hunter.res_ar[narrow_channel, 0], [1.0])
+    assert hunter.res_ar[1 - narrow_channel, 0][0] < 1
+    np.testing.assert_array_equal(hunter.min_Pval_ar[0], [1, 1])
+    np.testing.assert_array_equal(hunter.signal_eval, [0, 0])
+    assert hunter.t_ar[0] == 0
+    assert hunter.norm_scale is None
+    np.testing.assert_array_equal(hunter.min_loc_ar[0], [1, 1])
+    assert hunter.min_width_ar[0][narrow_channel] == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_disjoint_windows_with_negative_leading_bin(reverse, tmp_path):
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=1, width_max=1)
+    data = [np.array([1, 1, 31, 1]), np.array([1, 1, 1, 25])]
+    bkg = [np.full(4, 2), np.array([-1, 2, 2, 2])]
+    if reverse:
+        data.reverse()
+        bkg.reverse()
+    # The first two peaks touch at 3. The last channel still needs a local scan.
+    data.append(np.array([1, 1, 20, 1]))
+    bkg.append(np.full(4, 2))
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    assert "No common scan window" in hunter.bump_info(data, is_hist=True)
+    np.testing.assert_array_equal(hunter.min_Pval_ar[0], [1, 1, 1])
+    np.testing.assert_array_equal(hunter.signal_eval, [0, 0, 0])
+    np.testing.assert_array_equal(hunter.min_loc_ar[0] + hunter.min_width_ar[0], 4)
+    assert hunter.res_ar[2, 0][2] < 1
+    plot = tmp_path / "disjoint.svg"
+    hunter.plot_bump(data, bkg, is_hist=True, chan=1, filename=plot)
+    assert "BUMP" not in plot.read_text(encoding="utf-8")
+
+
+def test_oversized_width_does_not_discard_valid_windows():
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=3)
+    data = np.array([20, 6, 4, 1])
+    bkg = np.array([-1, 2, 2, -1])
+
+    hunter.bump_scan(
+        [data, data], [bkg, bkg], is_hist=True, do_pseudo=False, multi_chan=True
+    )
+
+    np.testing.assert_array_equal(hunter.min_width_ar[0], [2, 2])
+    np.testing.assert_array_equal(hunter.min_loc_ar[0], [1, 1])
+    assert hunter.t_ar[0] > 0
+    for pvalues in hunter.res_ar[:, 1]:
+        np.testing.assert_array_equal(pvalues, [1.0])
+
+
+@pytest.mark.parametrize("sideband_width", [2, 3])
+def test_sidebands_leave_no_common_window(sideband_width):
+    hunter = BH.BumpHunter1D(
+        bins=np.arange(5),
+        width_min=1,
+        width_max=2,
+        use_sideband=True,
+        sideband_width=sideband_width,
+    )
+    data = [np.array([1, 3, 10, 7]), np.array([2, 2, 15, 6])]
+    bkg = [np.array([0, 0, 2, 2]), np.full(4, 2)]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    info = hunter.bump_info(data, is_hist=True)
+    assert "No common scan window" in info
+    assert "Combined bump edges" not in info
+    np.testing.assert_array_equal(hunter.min_Pval_ar[0], [1, 1])
+    np.testing.assert_array_equal(hunter.min_width_ar[0], [0, 0])
+    assert np.all((0 <= hunter.min_loc_ar[0]) & (hunter.min_loc_ar[0] <= 4))
+    assert hunter.t_ar[0] == 0
+    assert hunter.norm_scale is None
+
+    restored = BH.BumpHunter1D()
+    restored.load_state(hunter.save_state())
+    assert restored.bump_info(data, is_hist=True) == info
+
+
+@pytest.mark.parametrize("chan", [0, 1])
+@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
+def test_plot_bump_uses_channel_counts_and_common_edges(chan):
+    edges = [[0, 1, 2, 3, 4], [0, 2, 4, 6, 8]]
+    hunter = BH.BumpHunter1D(bins=edges, width_min=1, width_max=1)
+    data = [np.array([1, 2, 10, 3]), np.array([2, 13, 3, 4])]
+    bkg = [np.full(4, 2), np.full(4, 3)]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    hunter.plot_bump(data, bkg, is_hist=True, chan=chan)
+    distribution, significance = plt.gcf().axes
+    points = distribution.lines[0]
+    bins = np.asarray(edges[chan])
+    np.testing.assert_array_equal(points.get_xdata(), (bins[:-1] + bins[1:]) / 2)
+    np.testing.assert_array_equal(points.get_ydata(), data[chan])
+    # The best intervals [2, 3] and [2, 4] overlap on [2, 3] in both plots.
+    np.testing.assert_array_equal(
+        [line.get_xdata() for line in significance.lines], [[2, 2], [3, 3]]
+    )
+
+
+def test_plot_bump_without_window_then_valid_scan(tmp_path):
+    hunter = BH.BumpHunter1D(
+        bins=[[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]],
+        width_min=1,
+        width_max=2,
+        use_sideband=True,
+        sideband_width=2,
+    )
+    data = [np.array([1, 3, 10, 7]), np.array([2, 2, 15, 6])]
+    bkg = [np.array([0, 0, 2, 2]), np.full(4, 2)]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+    empty = tmp_path / "no_window.svg"
+    hunter.plot_bump(
+        [d.tolist() for d in data],
+        [b.tolist() for b in bkg],
+        is_hist=True,
+        filename=empty,
+    )
+    assert "BUMP" not in empty.read_text(encoding="utf-8")
+
+    hunter.sideband_width = 1
+    bkg = [np.full(4, 2), np.full(4, 2)]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+    assert "Combined bump edges : [2, 3]" in hunter.bump_info(data, is_hist=True)
+    valid = tmp_path / "valid.svg"
+    hunter.plot_bump(data, bkg, is_hist=True, filename=valid)
+    assert "BUMP" in valid.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("multi_chan", [False, True])
+@pytest.mark.parametrize("left_edge", [0, -1])
+@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
+def test_tomography_starts_after_sideband(multi_chan, left_edge):
+    hunter = BH.BumpHunter1D(
+        bins=np.arange(7), width_min=1, width_max=1, use_sideband=True, sideband_width=1
+    )
+    data = np.array([0, 2, 2, 15, 2, 2])
+    bkg = np.array([left_edge, 2, 2, 2, 2, 2])
+    if multi_chan:
+        data, bkg = [data, data], [bkg, bkg]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=multi_chan)
+
+    hunter.plot_tomography(bkg, is_hist=True)
+    (interval,) = plt.gca().lines
+    np.testing.assert_array_equal(interval.get_xdata(), [3, 4])
+    np.testing.assert_allclose(interval.get_ydata(), np.min(hunter.min_Pval_ar[0]))
+
+
+def test_tomography_skips_missing_window_at_last_bin(tmp_path):
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=2)
+    data = [np.array([1, 3, 10, 7]), np.array([2, 2, 15, 6])]
+    bkg = [np.array([0, 0, 0, 2]), np.array([0, 2, 2, 0])]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    out = tmp_path / "last_bin.png"
+    hunter.plot_tomography(bkg, is_hist=True, chan=0, filename=out)
+    assert out.stat().st_size > 0
+
+
 @pytest.fixture(autouse=True)
 def _headless():
     matplotlib.use("Agg")
