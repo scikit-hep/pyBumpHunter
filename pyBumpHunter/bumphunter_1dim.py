@@ -506,8 +506,8 @@ class BumpHunter1D:
                 Hsup = Hsup - self.sideband_width
 
         # Initialize the global results for all channels
-        min_loc_all = Hinf
-        min_width_all = Hsup
+        min_loc_all = np.empty_like(Hinf)
+        min_width_all = np.empty_like(Hsup)
         min_Pval_all = np.full(len(hist), 1.0, dtype=float)
         signal_eval_all = np.full(len(hist), 0.0)
 
@@ -541,12 +541,6 @@ class BumpHunter1D:
         # Without a window in every channel there can be no common bump.
         # Keep the neutral result and still compute local p-values for plotting.
         can_combine = all(any(p.size for p in channel) for channel in pos)
-        if not can_combine:
-            if self.use_sideband:
-                # A sideband can consume the whole positive range.
-                min_loc_all = np.minimum(Hinf, Vsup)
-            min_width_all = np.maximum(Hsup - Hinf, 0)
-            min_scale_all = None
 
         # Initialize p-value container for all channels, width and pos
         res_all = np.empty((len(hist), w_ar.size), dtype=object)
@@ -640,14 +634,10 @@ class BumpHunter1D:
                     or self.bins[ch][min_loc_current]
                     >= self.bins[ch - 1][loc_right_prev]
                 ):
-                    # No overlap, we can break the loop
-                    min_Pval_all = np.full(len(ref), 1)
-                    min_loc_all = Hinf
-                    min_width_all = Hsup
-                    signal_eval_all = np.full(len(ref), 0)
-                    if self.use_sideband:
-                        min_scale_all = None
-                    break
+                    # Only the data scan needs the remaining channels for tomography.
+                    can_combine = False
+                    if ih != 0:
+                        break
                 else:
                     # There is an overlap, we can update the global results
                     min_Pval_all[ch] = min_Pval_current
@@ -678,7 +668,14 @@ class BumpHunter1D:
                     if self.use_sideband:
                         min_scale_all[ch] = min_scale_current
 
-        # Use best inverval position and width to compute signal_eval_all
+        if not can_combine:
+            # Keep each channel's original bounds, even if a sideband took all bins.
+            min_Pval_all.fill(1.0)
+            min_loc_all = np.minimum(Hinf, Vsup) if self.use_sideband else Hinf
+            min_width_all = np.maximum(Hsup - Hinf, 0)
+            min_scale_all = None
+
+        # Use the best interval position and width to compute signal_eval_all
         if ih == 0 and min_Pval_all[-1] < 1:
             signal_eval_all = np.array(
                 [

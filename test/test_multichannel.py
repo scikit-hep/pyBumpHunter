@@ -101,6 +101,29 @@ def test_no_combined_bump_when_one_channel_has_no_window(narrow_channel, use_sid
     assert hunter.min_width_ar[0][narrow_channel] == 1
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_disjoint_windows_with_negative_leading_bin(reverse, tmp_path):
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=1, width_max=1)
+    data = [np.array([1, 1, 31, 1]), np.array([1, 1, 1, 25])]
+    bkg = [np.full(4, 2), np.array([-1, 2, 2, 2])]
+    if reverse:
+        data.reverse()
+        bkg.reverse()
+    # The first two peaks touch at 3. The last channel still needs a local scan.
+    data.append(np.array([1, 1, 20, 1]))
+    bkg.append(np.full(4, 2))
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    assert "No common scan window" in hunter.bump_info(data, is_hist=True)
+    np.testing.assert_array_equal(hunter.min_Pval_ar[0], [1, 1, 1])
+    np.testing.assert_array_equal(hunter.signal_eval, [0, 0, 0])
+    np.testing.assert_array_equal(hunter.min_loc_ar[0] + hunter.min_width_ar[0], 4)
+    assert hunter.res_ar[2, 0][2] < 1
+    plot = tmp_path / "disjoint.svg"
+    hunter.plot_bump(data, bkg, is_hist=True, chan=1, filename=plot)
+    assert "BUMP" not in plot.read_text(encoding="utf-8")
+
+
 def test_oversized_width_does_not_discard_valid_windows():
     hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=3)
     data = np.array([20, 6, 4, 1])
