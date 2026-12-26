@@ -47,6 +47,36 @@ EXPECTED_LOC = 16
 EXPECTED_WIDTH = 4
 
 
+@pytest.mark.parametrize("multi_chan", [False, True])
+def test_scan_bounds_use_positive_reference_bins(multi_chan):
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=2, scan_step=1)
+    data = np.array([20, 6, 4, 1])
+    bkg = np.array([-1, 2, 2, -1])
+    if multi_chan:
+        data, bkg = [data, data], [bkg, bkg]
+
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=multi_chan)
+
+    # Only the two middle bins are inside the scan range.
+    np.testing.assert_array_equal(hunter.min_loc_ar[0], [1, 1] if multi_chan else 1)
+    for pvalues in hunter.res_ar.flat:
+        assert pvalues.size == 1
+
+
+@pytest.mark.parametrize("multi_chan", [False, True])
+def test_scan_rejects_reference_without_positive_bins(multi_chan):
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=2)
+    data = np.ones(4)
+    bkg = np.array([0, -1, 0, -1])
+    if multi_chan:
+        data, bkg = [data, data], [np.ones(4), bkg]
+
+    with pytest.raises(ValueError, match="no positive bin"):
+        hunter.bump_scan(
+            data, bkg, is_hist=True, do_pseudo=False, multi_chan=multi_chan
+        )
+
+
 @pytest.fixture(autouse=True)
 def _headless():
     matplotlib.use("Agg")

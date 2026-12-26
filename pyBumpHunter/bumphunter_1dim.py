@@ -334,13 +334,13 @@ class BumpHunter1D:
                 If side-band normalization is not use, norm_scale is set to None.
         """
 
-        # Remove the first/last hist bins if empty ... just to be consistent with c++
-        non0 = np.nonzero(ref)[0]
-        if non0.size == 0:
+        # Scan from the first positive reference bin through the last.
+        positive = np.flatnonzero(np.greater(ref, 0))
+        if positive.size == 0:
             raise ValueError(
                 "Reference (background) histogram has no positive bin; cannot scan."
             )
-        Hinf, Hsup = non0[0], non0[-1] + 1
+        Hinf, Hsup = positive[0], positive[-1] + 1
 
         # Check for sidebands
         if self.use_sideband:
@@ -483,18 +483,17 @@ class BumpHunter1D:
                 If side-band normalization is not use, norm_scale is set to None.
         """
 
-        # Remove the first/last hist bins if empty ... just to be consistent with c++
-        # Different Hinf and Hsup for each channel
+        # Each channel has its own first and last positive reference bins.
         Hinf = []
         Hsup = []
         for ch in range(len(hist)):
-            non0 = np.nonzero(ref[ch])[0]
-            if non0.size == 0:
+            positive = np.flatnonzero(np.greater(ref[ch], 0))
+            if positive.size == 0:
                 raise ValueError(
                     "Reference (background) histogram has no positive bin; cannot scan."
                 )
-            Hinf.append(non0[0])
-            Hsup.append(non0[-1] + 1)
+            Hinf.append(positive[0])
+            Hsup.append(positive[-1] + 1)
         Hinf = np.array(Hinf)
         Hsup = np.array(Hsup)
 
