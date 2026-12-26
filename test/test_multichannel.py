@@ -77,6 +77,46 @@ def test_scan_rejects_reference_without_positive_bins(multi_chan):
         )
 
 
+@pytest.mark.parametrize("narrow_channel", [0, 1])
+@pytest.mark.parametrize("use_sideband", [False, True])
+def test_no_combined_bump_when_one_channel_has_no_window(narrow_channel, use_sideband):
+    hunter = BH.BumpHunter1D(
+        bins=np.arange(5), width_min=2, width_max=2, use_sideband=use_sideband
+    )
+    data = np.array([20, 6, 4, 1])
+    # Leave a third positive bin for sideband normalization when requested.
+    bkg = [np.array([-1, 2, 2, 2 if use_sideband else -1])] * 2
+    bkg[narrow_channel] = np.array([-1, 2, -1, -1])
+
+    hunter.bump_scan([data, data], bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    # The other channel still has a local excess, but there is no overlap.
+    np.testing.assert_array_equal(hunter.res_ar[narrow_channel, 0], [1.0])
+    assert hunter.res_ar[1 - narrow_channel, 0][0] < 1
+    np.testing.assert_array_equal(hunter.min_Pval_ar[0], [1, 1])
+    np.testing.assert_array_equal(hunter.signal_eval, [0, 0])
+    assert hunter.t_ar[0] == 0
+    assert hunter.norm_scale is None
+    np.testing.assert_array_equal(hunter.min_loc_ar[0], [1, 1])
+    assert hunter.min_width_ar[0][narrow_channel] == 1
+
+
+def test_oversized_width_does_not_discard_valid_windows():
+    hunter = BH.BumpHunter1D(bins=np.arange(5), width_min=2, width_max=3)
+    data = np.array([20, 6, 4, 1])
+    bkg = np.array([-1, 2, 2, -1])
+
+    hunter.bump_scan(
+        [data, data], [bkg, bkg], is_hist=True, do_pseudo=False, multi_chan=True
+    )
+
+    np.testing.assert_array_equal(hunter.min_width_ar[0], [2, 2])
+    np.testing.assert_array_equal(hunter.min_loc_ar[0], [1, 1])
+    assert hunter.t_ar[0] > 0
+    for pvalues in hunter.res_ar[:, 1]:
+        np.testing.assert_array_equal(pvalues, [1.0])
+
+
 @pytest.fixture(autouse=True)
 def _headless():
     matplotlib.use("Agg")

@@ -537,6 +537,13 @@ class BumpHunter1D:
                 ]
             )
 
+        # Without a window in every channel there can be no common bump.
+        # Keep the neutral result and still compute local p-values for plotting.
+        can_combine = all(any(p.size for p in channel) for channel in pos)
+        if not can_combine:
+            min_width_all = np.maximum(Hsup - Hinf, 0)
+            min_scale_all = None
+
         # Initialize p-value container for all channels, width and pos
         res_all = np.empty((len(hist), w_ar.size), dtype=object)
 
@@ -558,12 +565,10 @@ class BumpHunter1D:
 
             # Loop over widths
             for i, w in enumerate(w_ar):
-                # Check that there is at least one interval to check for width w
-                # If not, we must set dummy values in order to avoid crashes
+                # Keep a neutral entry for plotting but exclude this width from argmin.
                 if pos[ch][i].size == 0:
                     res_all[ch, i] = np.array([1.0])
-                    min_Pval_current[i] = 1.0
-                    min_loc_current[i] = Hinf
+                    min_Pval_current[i] = np.inf
                     continue
 
                 # Count events in all intervals via prefix-sum differences
@@ -602,6 +607,9 @@ class BumpHunter1D:
                 min_loc_current[i] = pos[ch][i][res.argmin()]
                 if self.use_sideband:
                     min_scale_current[i] = scale[res.argmin()]
+
+            if not can_combine:
+                continue
 
             # Get the best interval for channel ch
             min_loc_current = min_loc_current[min_Pval_current.argmin()]
