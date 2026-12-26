@@ -144,15 +144,45 @@ def test_sidebands_leave_no_common_window(sideband_width):
     assert restored.bump_info(data, is_hist=True) == info
 
 
+@pytest.mark.parametrize("chan", [0, 1])
+@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
+def test_plot_bump_uses_channel_counts_and_common_edges(chan):
+    edges = [[0, 1, 2, 3, 4], [0, 2, 4, 6, 8]]
+    hunter = BH.BumpHunter1D(bins=edges, width_min=1, width_max=1)
+    data = [np.array([1, 2, 10, 3]), np.array([2, 13, 3, 4])]
+    bkg = [np.full(4, 2), np.full(4, 3)]
+    hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
+
+    hunter.plot_bump(data, bkg, is_hist=True, chan=chan)
+    distribution, significance = plt.gcf().axes
+    points = distribution.lines[0]
+    bins = np.asarray(edges[chan])
+    np.testing.assert_array_equal(points.get_xdata(), (bins[:-1] + bins[1:]) / 2)
+    np.testing.assert_array_equal(points.get_ydata(), data[chan])
+    # The best intervals [2, 3] and [2, 4] overlap on [2, 3] in both plots.
+    np.testing.assert_array_equal(
+        [line.get_xdata() for line in significance.lines], [[2, 2], [3, 3]]
+    )
+
+
 def test_plot_bump_without_window_then_valid_scan(tmp_path):
     hunter = BH.BumpHunter1D(
-        bins=np.arange(5), width_min=1, width_max=2, use_sideband=True, sideband_width=2
+        bins=[[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]],
+        width_min=1,
+        width_max=2,
+        use_sideband=True,
+        sideband_width=2,
     )
     data = [np.array([1, 3, 10, 7]), np.array([2, 2, 15, 6])]
     bkg = [np.array([0, 0, 2, 2]), np.full(4, 2)]
     hunter.bump_scan(data, bkg, is_hist=True, do_pseudo=False, multi_chan=True)
     empty = tmp_path / "no_window.svg"
-    hunter.plot_bump(data, bkg, is_hist=True, filename=empty)
+    hunter.plot_bump(
+        [d.tolist() for d in data],
+        [b.tolist() for b in bkg],
+        is_hist=True,
+        filename=empty,
+    )
     assert "BUMP" not in empty.read_text(encoding="utf-8")
 
     hunter.sideband_width = 1

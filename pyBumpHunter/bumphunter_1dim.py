@@ -1686,7 +1686,7 @@ class BumpHunter1D:
 
                 H = [H[0], H[1]]
             else:
-                H = [data[chan], self.bins[chan]]
+                H = [np.asarray(data[chan]), np.asarray(self.bins[chan])]
         else:
             if not is_hist:
                 H = np.histogram(data, bins=self.bins, range=self.rang)
@@ -1695,15 +1695,12 @@ class BumpHunter1D:
 
         # Get bump min and max
         if multi_chan and not self._no_common_window:
-            Bmin = np.array([H[1][self.min_loc_ar[0][ch]] for ch in range(len(data))])
-            Bmax = np.array(
-                [
-                    H[1][self.min_loc_ar[0][ch] + self.min_width_ar[0][ch]]
-                    for ch in range(len(data))
-                ]
+            # Each channel has its own bin edges. Intersect the windows in physical units.
+            Bmin = max(self.bins[ch][self.min_loc_ar[0][ch]] for ch in range(len(data)))
+            Bmax = min(
+                self.bins[ch][self.min_loc_ar[0][ch] + self.min_width_ar[0][ch]]
+                for ch in range(len(data))
             )
-            Bmin = Bmin.max()
-            Bmax = Bmax.min()
         elif not multi_chan:
             Bmin = H[1][self.min_loc_ar[0]]
             Bmax = H[1][self.min_loc_ar[0] + self.min_width_ar[0]]
@@ -1719,7 +1716,7 @@ class BumpHunter1D:
                 )[0]
             else:
                 if self.weights is None:
-                    Hbkg = bkg[chan]
+                    Hbkg = np.asarray(bkg[chan])
                 else:
                     Hbkg = bkg[chan] * self.weights
         else:
